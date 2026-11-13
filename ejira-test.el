@@ -2882,10 +2882,11 @@ cancelled issues were pulled on every cycle."
                                   (should (= 1 (ejira-auto-sync-held-count)))
                                   ;; No push can release a conversion hold.
                                   (should (= 1 (ejira-auto-sync-held-count 'blocked)))
-                                  (should (string-match-p "Jira:1 blocked" (ejira--auto-sync-mode-line)))
-                                  (should-not (string-match-p "to review" (ejira--auto-sync-mode-line)))
+                                  (should (equal (seq-take (ejira--auto-sync-entry) 2) '(1 alert)))
+                                  (should (string-match-p "1 item(s) no push can release" (nth 2 (ejira--auto-sync-entry))))
+                                  (should-not (string-match-p "awaiting review" (nth 2 (ejira--auto-sync-entry))))
                                   (clrhash ejira--auto-sync-held)
-                                  (should-not (ejira--auto-sync-mode-line)))))
+                                  (should-not (ejira--auto-sync-entry)))))
 
 (ert-deftest ejira-sync-audit/normalize-ignores-export-artifacts ()
   "Blank lines, drawers and bare-link brackets do not count as differences.
@@ -3256,8 +3257,9 @@ awaiting review\" and \"Jira:1 to review\", yet the review never opened."
     (should-not shown)
     (should (= 1 (ejira-auto-sync-held-count 'blocked)))
     (should (= 0 (ejira-auto-sync-held-count 'review)))
-    (should (string-match-p "Jira:1 blocked" (ejira--auto-sync-mode-line)))
-    (should-not (string-match-p "to review" (ejira--auto-sync-mode-line)))
+    (should (equal (seq-take (ejira--auto-sync-entry) 2) '(1 alert)))
+    (should-not (string-match-p "awaiting review" (nth 2 (ejira--auto-sync-entry))))
+    (should (string-match-p "mouse-1: show \\*ejira sync log\\*" (nth 2 (ejira--auto-sync-entry))))
     (with-current-buffer "*ejira sync log*"
       (should (string-match-p "blocked: Never created: previous creation attempt has unknown outcome"
                               (buffer-string))))))
@@ -3290,32 +3292,109 @@ the log that explains them instead of doing nothing visible."
       (should log-shown)
       (should (= 1 (ejira-auto-sync-held-count 'blocked))))))
 
-(ert-deftest ejira-auto-sync/indicator-hook-runs-on-change ()
-  "`ejira-auto-sync-indicator-hook' runs when the counts or the conflicted
-buffers change, and not otherwise: a mode line caching its rendering
-learns when to render again.  Regression: a cached global status kept
-showing \"Jira:3 to review\" long after the count fell to 1."
+(ert-deftest ejira-auto-sync/global-status-follows-each-change ()
+  "The global status shows what auto-sync holds, and follows each change.
+Regression: a cached global status kept showing \"Jira:3 to review\"
+long after the count fell to 1."
   (let ((ejira--auto-sync-held (make-hash-table :test 'equal))
-        (ejira--auto-sync-indicator-state nil)
-        (conflicts nil)
-        (runs 0))
+        (ejira--auto-sync-timer 'running)
+        (ejira--auto-sync-round nil)
+        (conflicts nil))
     (cl-letf (((symbol-function 'ejira--disk-conflict-buffers) (lambda () conflicts))
               ((symbol-function 'ejira--auto-sync-files) (lambda () nil)))
-      (let ((ejira-auto-sync-indicator-hook (list (lambda () (cl-incf runs)))))
-        (ejira--auto-sync-record-held "a.org" '((review . "x") (review . "y")))
-        (should (= 1 runs))
-        (ejira--auto-sync-record-held "a.org" '((review . "x") (review . "y")))
-        (should (= 1 runs))
-        (ejira--auto-sync-record-held "a.org" '((review . "x")))
-        (should (= 2 runs))
-        (ejira--auto-sync-record-held "a.org" '((blocked . "z")))
-        (should (= 3 runs))
-        ;; A buffer coming to conflict with its file is seen by the worker.
-        (setq conflicts (list (current-buffer)))
-        (ejira--auto-sync-worker)
-        (should (= 4 runs))
-        (ejira--auto-sync-worker)
-        (should (= 4 runs))))))
+      (unwind-protect
+          (cl-flet ((shown () (let ((entry (global-status-entry 'ejira)))
+                                (list (plist-get entry :value) (plist-get entry :state)))))
+            (ejira--auto-sync-entry-define)
+            (ejira--auto-sync-record-held "a.org" '((review . "x") (review . "y")))
+            (should (equal (shown) '(2 waiting)))
+            (ejira--auto-sync-record-held "a.org" '((review . "x")))
+            (should (equal (shown) '(1 waiting)))
+            (ejira--auto-sync-record-held "a.org" '((blocked . "z")))
+            (should (equal (shown) '(1 alert)))
+            ;; A buffer coming to conflict with its file is seen by the worker.
+            (setq conflicts (list (current-buffer)))
+            (ejira--auto-sync-worker)
+            (should (equal (shown) '(2 alert)))
+            (should (string-match-p (regexp-quote (buffer-name))
+                                    (plist-get (global-status-entry 'ejira) :help)))
+            ;; Nothing held, a round asking Jira: the icon alone, busy.
+            (setq conflicts nil)
+            (clrhash ejira--auto-sync-held)
+            (let ((ejira--auto-sync-round t))
+              (ejira--auto-sync-indicator-update)
+              (should (equal (shown) '(nil busy))))
+            (ejira--auto-sync-indicator-update)
+            (should-not (global-status-entry 'ejira))
+            ;; Turned off, the entry hides whatever is held.
+            (ejira--auto-sync-record-held "a.org" '((review . "x")))
+            (let ((ejira-auto-sync-mode-line nil))
+              (ejira--auto-sync-indicator-update)
+              (should-not (global-status-entry 'ejira))))
+        (global-status-remove 'ejira)))))
+
+(ert-deftest ejira-auto-sync/global-status-entry-lives-with-the-timer ()
+  "Auto-sync defines its entry as it starts, and removes it as it stops.
+Its icon is `ejira-auto-sync-icon'; mouse-1 attends to the most urgent,
+mouse-3 shows the log."
+  (let ((ejira--auto-sync-held (make-hash-table :test 'equal))
+        (ejira--auto-sync-timer nil)
+        (ejira--auto-sync-round nil)
+        (ejira--auto-sync-retry-timers (make-hash-table :test 'equal))
+        (define (symbol-function 'global-status-define))
+        (defined nil))
+    (cl-letf (((symbol-function 'ejira--disk-conflict-buffers) #'ignore)
+              ((symbol-function 'ejira--auto-sync-files) (lambda () '("a.org")))
+              ((symbol-function 'message) #'ignore)
+              ((symbol-function 'global-status-define)
+               (lambda (&rest arguments) (push arguments defined) (apply define arguments))))
+      (unwind-protect
+          (progn
+            (ejira--start-auto-sync)
+            (should (equal (car defined)
+                           `(ejira :icon ,ejira-auto-sync-icon :order 55
+                                   :mouse-1 ejira-auto-sync-attend :mouse-3 ejira-auto-sync-show-log)))
+            (should-not (global-status-entry 'ejira))
+            (ejira--auto-sync-record-held "a.org" '((review . "x")))
+            (should (equal (plist-get (global-status-entry 'ejira) :icon) ejira-auto-sync-icon))
+            (ejira--stop-auto-sync)
+            (should-not (global-status-entry 'ejira))
+            (should-error (global-status-set 'ejira 1 'waiting)))
+        (when ejira--auto-sync-timer (ejira--stop-auto-sync))
+        (global-status-remove 'ejira)))))
+
+(ert-deftest ejira-auto-sync/attend-most-urgent ()
+  "mouse-1 diffs a conflicting buffer first, then reviews, then shows why items are blocked."
+  (let ((ejira--auto-sync-held (make-hash-table :test 'equal))
+        (conflicts nil)
+        (called nil))
+    (cl-letf (((symbol-function 'ejira--disk-conflict-buffers) (lambda () conflicts))
+              ((symbol-function 'ejira-show-disk-conflict) (lambda () (push 'diff called)))
+              ((symbol-function 'ejira-auto-sync-review) (lambda (&rest _) (push 'review called)))
+              ((symbol-function 'ejira-auto-sync-show-log) (lambda () (push 'log called))))
+      (ejira-auto-sync-attend)
+      (puthash "a.org" '((blocked . "z")) ejira--auto-sync-held)
+      (ejira-auto-sync-attend)
+      (puthash "a.org" '((blocked . "z") (review . "x")) ejira--auto-sync-held)
+      (ejira-auto-sync-attend)
+      (setq conflicts (list (current-buffer)))
+      (ejira-auto-sync-attend)
+      (should (equal (nreverse called) '(review log review diff))))))
+
+(ert-deftest ejira-auto-sync/reload-over-mode-string-indicator ()
+  "Reloaded over an ejira that showed auto-sync in `global-mode-string', it moves it."
+  (let ((global-mode-string (list "" '(:eval (ejira--auto-sync-mode-line))))
+        (ejira--auto-sync-held (make-hash-table :test 'equal))
+        (ejira--auto-sync-timer 'running)
+        (ejira--auto-sync-round nil))
+    (cl-letf (((symbol-function 'ejira--disk-conflict-buffers) #'ignore))
+      (unwind-protect
+          (progn
+            (puthash "a.org" '((review . "x")) ejira--auto-sync-held)
+            (load "ejira" nil t)
+            (should (equal global-mode-string '("")))
+            (should (equal (plist-get (global-status-entry 'ejira) :value) 1)))
+        (global-status-remove 'ejira)))))
 
 (ert-deftest ejira-auto-sync/reconcile-classification ()
   "One reconcile cycle: clean+remote-changed pulls, dirty+remote-changed
@@ -4007,7 +4086,6 @@ pull is simulated: it stamps the metadata a real pull writes."
             (ejira--assign-new-issues nil)
             (ejira--auto-sync-queue nil)
             (ejira--auto-sync-review-queue nil)
-            (ejira--disk-conflicts-cache nil)
             (plans (ejira-test--plans buf 'subtask)))
        (cl-letf (((symbol-function 'ejira--default-priority-id) (lambda (&rest _) nil))
                  ((symbol-function 'jiralib2-create-issue)
@@ -4115,7 +4193,8 @@ versions and the user's edits are neither saved nor reverted."
         (should-not (string-match-p ":Creating:" text))))
     ;; The stuck file is shown, not left silent.
     (should (memq buf (ejira--disk-conflict-buffers)))
-    (should (string-match-p "Jira:TEST\\.org.* changed on disk" (ejira--auto-sync-mode-line)))))
+    (should (eq (nth 1 (ejira--auto-sync-entry)) 'alert))
+    (should (string-match-p "Jira: TEST\\.org.* changed on disk" (nth 2 (ejira--auto-sync-entry))))))
 
 (defun ejira-test--delete-subtask-externally (file)
   "Remove the new subtask heading from FILE on disk."
@@ -4428,7 +4507,7 @@ and each file's review replaced the previous one."
             (should ejira--auto-sync-round)
             (should (= 2 (length ejira-test--jira-requests)))
             (should (= 0 shows))
-            (should (string-match-p "Jira:syncing" (ejira--auto-sync-mode-line)))
+            (should (equal (seq-take (ejira--auto-sync-entry) 2) '(nil busy)))
             (ejira-test--answer-jira (ejira-test--items-for (list item-a item-b)))
             (should-not ejira--auto-sync-round)
             (should (= 1 shows))

@@ -5,7 +5,7 @@
 ;; Author: Henrik Nyman
 ;; URL: https://github.com/nyyManni/ejira
 ;; Keywords: calendar, data, org, jira
-;; Package-Requires: ((emacs "29.1") (org-sync-confirm "0.1"))
+;; Package-Requires: ((emacs "29.1") (org-sync-confirm "0.1") (global-status "0.1.0"))
 ;; Package-Version: 1.0
 
 ;; This file is NOT part of GNU Emacs.
@@ -36,6 +36,7 @@
 (require 'ejira-core)
 (require 'ejira-confirm)
 (require 'ejira-push)
+(require 'global-status)
 
 (defvar ejira--sync-in-progress)
 (defvar ejira--auto-sync-round)
@@ -890,13 +891,31 @@ when one of its comments has."
 ;;; Held-issue indicator
 
 (defcustom ejira-auto-sync-mode-line t
-  "When non-nil, show the number of held auto-sync items in the mode line.
+  "When non-nil, show the held auto-sync items in the global status.
 Held items are local changes awaiting review, and issues that cannot
 sync (changed on both sides, without a remote baseline, blocked, or
 with unconvertible remote markup).  They only appear in the
-`*ejira sync log*' buffer otherwise, which is easy never to look at."
+`*ejira sync log*' buffer otherwise, which is easy never to look at.
+See `ejira--auto-sync-entry' for what the entry shows."
   :group 'ejira
-  :type 'boolean)
+  :type 'boolean
+  :initialize #'custom-initialize-default
+  :set (lambda (symbol value)
+         (set-default-toplevel-value symbol value)
+         (ejira--auto-sync-indicator-update)))
+
+(defcustom ejira-auto-sync-icon "\U0001F3AB" ; ticket
+  "Icon of auto-sync in the global status.
+It is one emoji drawn in colour, as `global-status-define' requires of
+every icon."
+  :group 'ejira
+  :type 'string
+  :initialize #'custom-initialize-default
+  ;; Shown first: an icon the global status refuses leaves the value as it was.
+  :set (lambda (symbol value)
+         (when ejira--auto-sync-timer
+           (ejira--auto-sync-entry-define value))
+         (set-default-toplevel-value symbol value)))
 
 (defvar ejira--auto-sync-held (make-hash-table :test 'equal)
   "Map an auto-sync file to the held items of its last cycle.
@@ -905,31 +924,15 @@ buffer can push, and `blocked' for an item no push can release: only a
 fix by hand does (a creation of unknown outcome, a duplicate identity,
 unconvertible remote markup).")
 
-(defcustom ejira-auto-sync-indicator-hook nil
-  "Normal hook run when the auto-sync mode-line indicator changed.
-The indicator is computed when the mode line is redisplayed.  A mode
-line that renders `global-mode-string' ahead of redisplay and caches
-the result needs to know when to render it again: add its refresh
-function here."
-  :group 'ejira
-  :type 'hook)
-
-(defvar ejira--auto-sync-indicator-state nil
-  "The indicator inputs last announced by `ejira-auto-sync-indicator-hook'.")
-
 (defun ejira--auto-sync-indicator-update ()
-  "Redisplay the auto-sync indicator when its inputs changed.
-Its inputs are the held counts, the buffers conflicting with their
-file, and whether a round waits on Jira.  Run
-`ejira-auto-sync-indicator-hook' on a change."
-  (let ((state (list (ejira-auto-sync-held-count 'review)
-                     (ejira-auto-sync-held-count 'blocked)
-                     (mapcar #'buffer-name (ejira--disk-conflict-buffers))
-                     (and ejira--auto-sync-round t))))
-    (unless (equal state ejira--auto-sync-indicator-state)
-      (setq ejira--auto-sync-indicator-state state)
-      (force-mode-line-update t)
-      (run-hooks 'ejira-auto-sync-indicator-hook))))
+  "Show what auto-sync holds in the global status, while auto-sync runs.
+The entry `ejira' shows `ejira--auto-sync-entry', or hides when there
+is nothing to show; the global status draws mode lines again only when
+that changed."
+  (when ejira--auto-sync-timer
+    (if-let* ((entry (ejira--auto-sync-entry)))
+        (apply #'global-status-set 'ejira entry)
+      (global-status-clear 'ejira))))
 
 (defun ejira--auto-sync-record-held (file items)
   "Record ITEMS, a list of (KIND . LINE), as FILE's held items.
@@ -1013,37 +1016,13 @@ instead of leaving the command without an answer."
     (when parts
       (message "ejira auto-sync: %s" (string-join parts "; ")))))
 
-(defvar ejira--auto-sync-mode-line-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line mouse-1] #'ejira-auto-sync-review)
-    (define-key map [mode-line mouse-3] #'ejira-auto-sync-show-log)
-    map)
-  "Keymap for the auto-sync mode-line indicator.")
-
-(defvar ejira--auto-sync-blocked-mode-line-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line mouse-1] #'ejira-auto-sync-show-log)
-    map)
-  "Keymap for the mode-line indicator of blocked auto-sync items.")
-
-(defvar ejira--disk-conflicts-cache nil
-  "(TIME . BUFFERS) of the last `ejira--disk-conflict-buffers' scan.")
-
 (defun ejira--disk-conflict-buffers ()
   "Return the buffers of auto-sync files with unsaved edits over a changed file.
 Such a buffer stops its file from syncing: a cycle waits for unsaved
 edits to be saved, and saving would overwrite the change on disk.  Only
-the user can choose which version to keep.  The result is cached for a
-second, because the mode line asks on every redisplay."
-  (let ((now (float-time)))
-    (if (and ejira--disk-conflicts-cache
-             (< (- now (car ejira--disk-conflicts-cache)) 1))
-        (cl-remove-if-not #'buffer-live-p (cdr ejira--disk-conflicts-cache))
-      (let ((bufs (cl-remove-if-not
-                   (lambda (b) (and (buffer-modified-p b) (ejira--file-changed-p b)))
-                   (ejira--tracked-buffers))))
-        (setq ejira--disk-conflicts-cache (cons now bufs))
-        bufs))))
+the user can choose which version to keep."
+  (cl-remove-if-not (lambda (b) (and (buffer-modified-p b) (ejira--file-changed-p b)))
+                    (ejira--tracked-buffers)))
 
 (defun ejira-show-disk-conflict ()
   "Show how the first conflicted auto-sync buffer differs from its file.
@@ -1054,54 +1033,59 @@ it to take the file's version."
       (diff-buffer-with-file buf)
     (message "ejira: no auto-sync buffer conflicts with its file")))
 
-(defvar ejira--disk-conflict-mode-line-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [mode-line mouse-1] #'ejira-show-disk-conflict)
-    map)
-  "Keymap for the mode-line indicator of a buffer conflicting with its file.")
+(defun ejira-auto-sync-attend ()
+  "Attend to the most urgent of what auto-sync holds.
+First a buffer conflicting with its file, which stops it from syncing:
+show how they differ.  Then changes awaiting review: reconcile and
+review them.  Then items blocked until fixed by hand: show the log that
+explains them.  With nothing held, reconcile and review."
+  (interactive)
+  (cond ((ejira--disk-conflict-buffers) (ejira-show-disk-conflict))
+        ((> (ejira-auto-sync-held-count 'review) 0) (ejira-auto-sync-review))
+        ((> (ejira-auto-sync-held-count 'blocked) 0) (ejira-auto-sync-show-log))
+        (t (ejira-auto-sync-review))))
 
-(defun ejira--auto-sync-mode-line ()
-  "Return the mode-line indicators of auto-sync, or nil.
-The number of changes awaiting review, the number of items blocked
-until fixed by hand, the files that cannot sync because their buffer
-holds unsaved edits while the file changed on disk, and whether a
-round waits on Jira."
+(defun ejira--auto-sync-entry ()
+  "Return what the global status shows of auto-sync, as (VALUE STATE HELP), or nil.
+VALUE counts what is held: the changes awaiting review, the items
+blocked until fixed by hand, and the buffers whose unsaved edits stand
+over a file changed on disk, which cannot sync.  STATE is `alert' when
+an item is blocked or a buffer conflicts, `waiting' when changes await
+review alone.  While a round waits on Jira with nothing held, the icon
+shows alone, `busy'.  HELP tells each of them and what the clicks do.
+nil when there is nothing to show, or `ejira-auto-sync-mode-line' is
+nil."
   (when ejira-auto-sync-mode-line
-    (let* ((n (ejira-auto-sync-held-count 'review))
+    (let* ((review (ejira-auto-sync-held-count 'review))
            (blocked (ejira-auto-sync-held-count 'blocked))
            (conflicts (ejira--disk-conflict-buffers))
-           (indicator
-            (concat
-             (when ejira--auto-sync-round
-               (propertize " Jira:syncing"
-                           'face 'shadow
-                           'help-echo "ejira asks Jira about the auto-sync files; mouse-3: show *ejira sync log*"
-                           'mouse-face 'mode-line-highlight
-                           'local-map ejira--auto-sync-mode-line-map))
-             (when conflicts
-               (propertize (format " Jira:%s changed on disk"
-                                   (mapconcat #'buffer-name conflicts ","))
-                           'face 'error
-                           'help-echo "Unsaved edits over a file changed on disk: ejira cannot sync it until one version is kept.  mouse-1: diff the buffer with the file"
-                           'mouse-face 'mode-line-highlight
-                           'local-map ejira--disk-conflict-mode-line-map))
-             (when (> n 0)
-               (propertize (format " Jira:%d to review" n)
-                           'face 'warning
-                           'help-echo "ejira changes awaiting review; mouse-1: review, mouse-3: show *ejira sync log*"
-                           'mouse-face 'mode-line-highlight
-                           'local-map ejira--auto-sync-mode-line-map))
-             (when (> blocked 0)
-               (propertize (format " Jira:%d blocked" blocked)
-                           'face 'error
-                           'help-echo "ejira items no push can release: each needs a fix by hand, explained in *ejira sync log*.  mouse-1: show the log"
-                           'mouse-face 'mode-line-highlight
-                           'local-map ejira--auto-sync-blocked-mode-line-map)))))
-      (unless (string-empty-p indicator) indicator))))
+           (held (+ review blocked (length conflicts)))
+           (help (string-join
+                  (delq nil
+                        (list (and (> review 0) (format "Jira: %d change(s) awaiting review" review))
+                              (and (> blocked 0)
+                                   (format "Jira: %d item(s) no push can release, each to fix by hand"
+                                           blocked))
+                              (and conflicts
+                                   (format "Jira: %s changed on disk under unsaved edits, cannot sync"
+                                           (mapconcat #'buffer-name conflicts ", ")))
+                              (and ejira--auto-sync-round "Jira: asking about the auto-sync files")
+                              (concat "mouse-1: "
+                                      (cond (conflicts "diff the buffer with its file")
+                                            ((> review 0) "review")
+                                            ((> blocked 0) "show *ejira sync log*")
+                                            (t "reconcile and review")))
+                              "mouse-3: show *ejira sync log*"))
+                  "\n")))
+      (cond ((> held 0) (list held (if (or (> blocked 0) conflicts) 'alert 'waiting) help))
+            (ejira--auto-sync-round (list nil 'busy help))))))
 
-(defconst ejira--auto-sync-mode-line-construct
-  '(:eval (ejira--auto-sync-mode-line))
-  "Mode-line construct added to `global-mode-string' by auto-sync.")
+(defun ejira--auto-sync-entry-define (&optional icon)
+  "Define the entry `ejira' of the global status: its ICON and clicks.
+ICON defaults to `ejira-auto-sync-icon'."
+  (global-status-define 'ejira :icon (or icon ejira-auto-sync-icon) :order 55
+                        :mouse-1 #'ejira-auto-sync-attend
+                        :mouse-3 #'ejira-auto-sync-show-log))
 
 ;;; Discovery of Jira-side children
 
@@ -2248,12 +2232,7 @@ See `ejira-auto-sync-tracked' and `ejira-auto-sync-files'."
           (run-with-idle-timer ejira-auto-sync-interval
                                ejira-auto-sync-interval
                                #'ejira--auto-sync-worker))
-    (unless (member ejira--auto-sync-mode-line-construct global-mode-string)
-      (setq global-mode-string
-            (append (or global-mode-string '(""))
-                    (list ejira--auto-sync-mode-line-construct))))
-    ;; The indicator just joined the mode line: announce it.
-    (setq ejira--auto-sync-indicator-state nil)
+    (ejira--auto-sync-entry-define)
     (ejira--auto-sync-indicator-update)
     (message "ejira: auto-sync enabled for %d file(s)"
              (length (ejira--auto-sync-files)))))
@@ -2266,12 +2245,7 @@ See `ejira-auto-sync-tracked' and `ejira-auto-sync-files'."
   (let (files)
     (maphash (lambda (file _timer) (push file files)) ejira--auto-sync-retry-timers)
     (mapc #'ejira--auto-sync-cancel-retry files))
-  (setq global-mode-string
-        (delete ejira--auto-sync-mode-line-construct global-mode-string))
-  ;; The indicator left the mode line: announce it.
-  (setq ejira--auto-sync-indicator-state nil)
-  (force-mode-line-update t)
-  (run-hooks 'ejira-auto-sync-indicator-hook))
+  (global-status-remove 'ejira))
 
 
 ;;;###autoload
@@ -2472,6 +2446,14 @@ Return the first item matching JQL."
           ejira-epic-summary-field epic-summary-field
           ejira-sprint-field sprint-field)
     (message "Successfully configured custom fields")))
+
+;; An ejira older than the global status showed auto-sync in
+;; `global-mode-string', which the global status hides: show it as an entry.
+(when (consp global-mode-string)
+  (setq global-mode-string (delete '(:eval (ejira--auto-sync-mode-line)) global-mode-string)))
+(when ejira--auto-sync-timer
+  (ejira--auto-sync-entry-define)
+  (ejira--auto-sync-indicator-update))
 
 (provide 'ejira)
 ;;; ejira.el ends here
