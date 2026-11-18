@@ -431,7 +431,7 @@ need the :ID property and TODO keyword per headline)."
                  :test #'equal))
          keys)
     (dolist (file files)
-      (let ((buf (find-file-noselect file t)))
+      (let ((buf (ejira--org-file-buffer file)))
         (with-current-buffer buf
           (org-with-wide-buffer
            (goto-char (point-min))
@@ -1330,7 +1330,7 @@ Jira is asked in the background, every issue of FILE and its unresolved
 children at once; DONE is then called with the audit plist (see
 `ejira--sync-audit-report'), or with (:error MESSAGE) when a request
 failed."
-  (let* ((buf (find-file-noselect file t))
+  (let* ((buf (ejira--org-file-buffer file))
          (cycle (ejira--cycle-make :file file :full t :audit t))
          (snap (list :buf buf
                      :keys (with-current-buffer buf (ejira--buffer-issue-keys))
@@ -1483,7 +1483,7 @@ file changed on disk is reloaded first."
   (let ((file (ejira--cycle-file cycle)))
     (if (not (file-exists-p file))
         (progn (remhash file ejira--auto-sync-mtimes) 'gone)
-      (let ((buf (find-file-noselect file t)))
+      (let ((buf (ejira--org-file-buffer file)))
         (catch 'defer
           (ejira--with-transaction
             (with-current-buffer buf

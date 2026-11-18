@@ -1351,6 +1351,34 @@ a sync would create a duplicate heading."
                                       (kill-buffer b))
                                     (delete-file extra)))))
 
+(ert-deftest ejira-find-heading-by-scan/visits-archive-files-in-org-mode ()
+  "An .org_archive extra file is scanned in Org mode, without warnings.
+`auto-mode-alist' maps only .org to Org, and an archive Org created
+has no mode line; scanned in Fundamental mode, each `org-entry-get'
+warned that `org-element-at-point' needs an Org buffer."
+  (ejira-test--with-project-dir ejira-test--project-content
+    (let* ((extra (make-temp-file "ejira-archive-" nil ".org_archive"))
+           (ejira-extra-scan-files (list extra))
+           (auto-mode-alist (cons '("\\.org_archive\\'" . fundamental-mode)
+                                  auto-mode-alist))
+           (warnings nil))
+      (unwind-protect
+          (progn
+            (with-temp-file extra
+              (insert "\nArchived entries from file x.org\n\n"
+                      "* Archived\n:PROPERTIES:\n:ID:       TEST-ARCHIVED\n:TYPE:     ejira-issue\n:END:\n"))
+            (cl-letf (((symbol-function 'display-warning)
+                       (lambda (&rest args) (push args warnings))))
+              (let ((m (ejira--find-heading-by-scan "TEST-ARCHIVED")))
+                (should (markerp m))
+                (should (with-current-buffer (marker-buffer m)
+                          (derived-mode-p 'org-mode)))))
+            (should-not warnings))
+        (when-let* ((b (find-buffer-visiting extra)))
+          (with-current-buffer b (set-buffer-modified-p nil))
+          (kill-buffer b))
+        (delete-file extra)))))
+
 (ert-deftest ejira-find-heading-by-scan/repairs-org-id-locations ()
   "A successful scan re-registers the ID so the fast path works next time."
   (ejira-test--with-project-dir ejira-test--project-content

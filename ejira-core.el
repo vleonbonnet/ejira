@@ -2177,6 +2177,18 @@ save-time push review."
                     (and (file-exists-p f) f)))
                 ejira-projects)))
 
+(defun ejira--org-file-buffer (file)
+  "Return a buffer visiting FILE, in Org mode.
+`find-file-noselect' takes the mode from `auto-mode-alist', which maps
+only .org files to Org, so a tracked file with another name, such as an
+.org_archive in `ejira-extra-scan-files', stayed in Fundamental mode,
+where every Org call warns or fails."
+  (let ((buffer (find-file-noselect file t)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'org-mode)
+        (org-mode)))
+    buffer))
+
 (defun ejira--issue-heading-locations ()
   "Map each issue key to the files whose headings carry it as their ID.
 Scans the project files and `ejira-extra-scan-files' once.  A key with
@@ -2192,7 +2204,7 @@ auto-sync file as a second heading)."
                                (mapcar #'file-truename
                                        (append (ejira--project-files)
                                                ejira-extra-scan-files)))))
-      (with-current-buffer (find-file-noselect file t)
+      (with-current-buffer (ejira--org-file-buffer file)
         (org-with-wide-buffer
          (goto-char (point-min))
          (while (re-search-forward re nil t)
@@ -2217,7 +2229,7 @@ runs first."
     (cl-dolist (file (seq-filter #'file-exists-p
                                  (append (ejira--project-files)
                                          ejira-extra-scan-files)))
-      (with-current-buffer (find-file-noselect file t)
+      (with-current-buffer (ejira--org-file-buffer file)
         (org-with-wide-buffer
          (goto-char (point-min))
          (while (and (not found) (re-search-forward re nil t))
@@ -2913,7 +2925,7 @@ Without type, match for all ejira types (task, epic, story, subtask)"
          (tags (plist-get plist :tags)))
     (with-current-buffer (pcase filename
                            ((pred bufferp) filename)
-                           ((pred stringp) (find-file-noselect filename t)))
+                           ((pred stringp) (ejira--org-file-buffer filename)))
       (org-with-wide-buffer
        (ejira--with-expand-all
          (goto-char (point-min))

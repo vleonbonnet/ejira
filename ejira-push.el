@@ -895,7 +895,7 @@ makes it a push: an issue Jira did not return is not one to update.")
      (lambda (f)
        (when (and (file-exists-p f)
                   (string-prefix-p ejira-dir (file-truename f)))
-         (ejira--push-scan-buffer (find-file-noselect f t))))
+         (ejira--push-scan-buffer (ejira--org-file-buffer f))))
      (org-agenda-files))))
 
 (defun ejira--embedded-comment (items issue-key commid)
