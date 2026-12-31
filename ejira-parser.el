@@ -220,8 +220,10 @@ equal to its JIRA copy exactly when the two agree after this."
         (buffer-string)))))
 
 (org-export-define-derived-backend 'ejira-jira 'jira
-  :translate-alist '((headline . ejira-export-headline)
-                     (timestamp . ejira-parser--export-timestamp)))
+  :translate-alist '((code . ejira-export-code)
+                     (headline . ejira-export-headline)
+                     (timestamp . ejira-parser--export-timestamp)
+                     (verbatim . ejira-export-code)))
 
 (defvar ejira-parser-failure-function #'ejira-parser--report-failure
   "Function called with the original JIRA markup when conversion fails.

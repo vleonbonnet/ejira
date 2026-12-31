@@ -26,6 +26,16 @@
 
 (require 'ox-jira)
 
+(defun ejira-export-code (code _contents _info)
+  "Transcode CODE, a code or a verbatim object, to a JIRA `{{...}}' span.
+JIRA closes the span at the first bare `}}', so a brace beside the
+closer would end it early, and a bare `{' aborts it.  JIRA renders `\\{'
+and `\\}' as the plain braces, and the import reads them back.  A value
+that ends in `}' still cannot sit inside the closer: JIRA renders it in
+the default face, the best its markup can express inline."
+  (format "{{%s}}" (replace-regexp-in-string
+                    "[{}]" "\\\\\\&" (org-element-property :value code))))
+
 (defun ejira-export-headline (headline contents info)
   "Transcode HEADLINE with its CONTENTS to JIRA markup, as INFO says.
 `ox-jira-headline' exports the title with the backend of ox-jira, which

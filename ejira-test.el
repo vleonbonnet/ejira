@@ -1701,6 +1701,22 @@ became `_\\[2026-10-08 Thu]_', which no import reads back."
     (should (equal org (string-trim (ejira-parser-jira-to-org
                                      (ejira-parser-org-to-jira org 1) 1))))))
 
+(ert-deftest ejira-export/code-escapes-braces ()
+  "Braces in inline code are escaped, in the text and in titles.
+A bare brace beside the closing `}}' ends the span early in JIRA, and
+the import then keeps the rest of the code outside it."
+  (dolist (case '(("=a}=" . "{{a\\}}}")
+                  ("~{x}~" . "{{\\{x\\}}}")
+                  ("=/api/{id}/run=" . "{{/api/\\{id\\}/run}}")
+                  ("~plain~" . "{{plain}}")))
+    (should (equal (cdr case) (string-trim (ejira-parser-org-to-jira (car case)))))
+    (should (equal (concat "h1. On " (cdr case))
+                   (string-trim (ejira-parser-org-to-jira (concat "* On " (car case))))))
+    ;; JIRA has one inline code markup, which imports as verbatim.
+    (should (equal (string-replace "~" "=" (car case))
+                   (string-trim (ejira-parser-jira-to-org
+                                 (ejira-parser-org-to-jira (car case))))))))
+
 (ert-deftest ejira-parser/jira-dates-import-as-timestamps ()
   "JIRA-format dates import as inactive Org timestamps; nothing else does."
   (dolist (case '(("08/Oct/2026" . "[2026-10-08 Thu]")
