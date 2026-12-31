@@ -26,6 +26,8 @@
 
 (require 'ox-jira)
 
+(defvar jiralib2-url)
+
 (defun ejira-export-code (code _contents _info)
   "Transcode CODE, a code or a verbatim object, to a JIRA `{{...}}' span.
 JIRA closes the span at the first bare `}}', so a brace beside the
@@ -35,6 +37,34 @@ that ends in `}' still cannot sit inside the closer: JIRA renders it in
 the default face, the best its markup can express inline."
   (format "{{%s}}" (replace-regexp-in-string
                     "[{}]" "\\\\\\&" (org-element-property :value code))))
+
+(defun ejira-export-link (link desc info)
+  "Transcode LINK, described by DESC, to JIRA markup, as INFO says.
+`ox-jira-link' keeps the scheme of web and mail links alone.  A `file:'
+link or one of a type a package adds reached JIRA as a bare path, and
+came back dead.  Here every type keeps its scheme, and the import
+restores the link as it was.
+
+A described `id:' link to an issue becomes the address of its page, so
+that readers of JIRA can follow it.  See
+`ejira-parser-browse-links-as-id' for the way back."
+  (let ((type (org-element-property :type link))
+        (path (org-element-property :path link))
+        (desc (org-string-nw-p desc)))
+    ;; These have no scheme: they point into the text itself.
+    (if (member type '("coderef" "custom-id" "fuzzy" "radio"))
+        (ox-jira-link link desc info)
+      (let ((target (if (and desc
+                             (equal type "id")
+                             (bound-and-true-p jiralib2-url)
+                             ;; An ID such as `note-12' is no issue.
+                             (let ((case-fold-search nil))
+                               (string-match-p "\\`[A-Z][A-Z0-9]+-[0-9]+\\'" path)))
+                        (concat jiralib2-url "/browse/" path)
+                      (concat type ":" path))))
+        (if desc
+            (format "[%s|%s]" desc target)
+          (format "[%s]" target))))))
 
 (defun ejira-export-headline (headline contents info)
   "Transcode HEADLINE with its CONTENTS to JIRA markup, as INFO says.

@@ -1717,6 +1717,50 @@ the import then keeps the rest of the code outside it."
                    (string-trim (ejira-parser-jira-to-org
                                  (ejira-parser-org-to-jira (car case))))))))
 
+(ert-deftest ejira-export/links-keep-their-scheme ()
+  "A link of any type reaches JIRA with its scheme, and comes back whole.
+ox-jira drops the scheme of all but web and mail links: a pushed
+`file:' link came back as a dead bare path."
+  (let ((org-link-parameters (cons (list "ticket" :export (lambda (&rest _) "wrong"))
+                                   (copy-sequence org-link-parameters))))
+    (org-link-make-regexps)
+    (org-element-update-syntax)
+    (unwind-protect
+        (dolist (case '(("[[https://example.com/a?b=c][page]]" . "[page|https://example.com/a?b=c]")
+                        ("[[mailto:a@example.com][mail]]" . "[mail|mailto:a@example.com]")
+                        ("[[file:notes/a.org][notes]]" . "[notes|file:notes/a.org]")
+                        ("[[ticket:42][forty-two]]" . "[forty-two|ticket:42]")
+                        ("[[id:0b07e748-8d34][note]]" . "[note|id:0b07e748-8d34]")))
+          (should (equal (cdr case) (string-trim (ejira-parser-org-to-jira (car case)))))
+          (should (equal (concat "h1. " (cdr case))
+                         (string-trim (ejira-parser-org-to-jira (concat "* " (car case))))))
+          (should (equal (car case)
+                         (string-trim (ejira-parser-jira-to-org
+                                       (ejira-parser-org-to-jira (car case)))))))
+      (setq org-link-parameters (cdr org-link-parameters))
+      (org-link-make-regexps)
+      (org-element-update-syntax)))
+  (should (equal "[https://example.com/a]"
+                 (string-trim (ejira-parser-org-to-jira "https://example.com/a"))))
+  ;; A place in the text has no scheme: ox-jira writes it, as an anchor.
+  (should (equal "[there|#there]"
+                 (string-trim (ejira-parser-org-to-jira "[[#place][there]]"))))
+  (should (equal "[~accountid:12]"
+                 (string-trim (ejira-parser-org-to-jira "[[~accountid:12]]")))))
+
+(ert-deftest ejira-export/issue-links-are-browse-links ()
+  "A described `id:' link to an issue is sent as the address of its page.
+The import turns it back, see `ejira-parser-browse-links-as-id'."
+  (let ((jiralib2-url "https://jira.example.com")
+        (ejira-parser-browse-links-as-id t))
+    (dolist (org '("See [[id:TEST-12][the task]] first." "* After [[id:TEST-12][the task]]"))
+      (let ((jira (string-trim (ejira-parser-org-to-jira org))))
+        (should (string-search "[the task|https://jira.example.com/browse/TEST-12]" jira))
+        (should (equal org (string-trim (ejira-parser-jira-to-org jira))))))
+    ;; Without a description, or with an ID that is no issue key, the link stays.
+    (should (equal "[id:TEST-12]" (string-trim (ejira-parser-org-to-jira "[[id:TEST-12]]"))))
+    (should (equal "[x|id:note-12]" (string-trim (ejira-parser-org-to-jira "[[id:note-12][x]]"))))))
+
 (ert-deftest ejira-parser/jira-dates-import-as-timestamps ()
   "JIRA-format dates import as inactive Org timestamps; nothing else does."
   (dolist (case '(("08/Oct/2026" . "[2026-10-08 Thu]")

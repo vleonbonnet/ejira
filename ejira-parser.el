@@ -222,6 +222,7 @@ equal to its JIRA copy exactly when the two agree after this."
 (org-export-define-derived-backend 'ejira-jira 'jira
   :translate-alist '((code . ejira-export-code)
                      (headline . ejira-export-headline)
+                     (link . ejira-export-link)
                      (timestamp . ejira-parser--export-timestamp)
                      (verbatim . ejira-export-code)))
 
@@ -243,8 +244,8 @@ list line such as `* (x) item' becomes an Org heading.")
   "Whether to import issue browse links as `id:' links.
 A JIRA link whose URL is `<jiralib2-url>/browse/KEY' becomes
 `[[id:KEY][label]]', so an Org file that references issues by their
-ejira heading IDs keeps doing so across a pull.  Enable it together
-with an exporter that writes `id:' issue links back as browse URLs.
+ejira heading IDs keeps doing so across a pull.  A push writes those
+links as browse URLs, whatever the value; see `ejira-export-link'.
   nil    keep browse URLs;
   t      convert every issue key;
   known  convert only keys that have a local heading (in
