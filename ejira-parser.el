@@ -50,8 +50,8 @@
 ;;; Timestamps
 ;;
 ;; JIRA wiki markup has no date element, so Org timestamps travel as
-;; text in JIRA's own date format -- the one jira.mongodb.org-style
-;; servers show for date fields: `08/Oct/2026', `23/Jun/2026 4:50 PM'.
+;; text in JIRA's own date format -- the one a server shows by default for
+;; date fields: `08/Oct/2026', `23/Jun/2026 4:50 PM'.
 ;; Ranges join their ends with ` -- ', which JIRA renders as an en dash.
 ;; The import turns exactly this format back into inactive Org
 ;; timestamps (JIRA cannot tell active from inactive).  Timestamps JIRA

@@ -1161,8 +1161,8 @@ Return nil when BUF has no issue that can have children."
                         (format " AND project in (%s)"
                                 (s-join ", " ejira-projects)))
                       ;; Open means not in a terminal status.  A workflow
-                      ;; can end an issue without a resolution (RNDSEC's
-                      ;; Cancelled sets none), and such an issue is
+                      ;; can end an issue without a resolution (a
+                      ;; cancellation often does), and such an issue is
                       ;; finished: re-importing it from the archive that
                       ;; holds it would pull it again on every cycle.
                       (when (eq ejira-auto-sync-discover 'unresolved)

@@ -876,9 +876,8 @@ converted to Org; callers hold the issue and report it."
       ;; Subtasks parent needs to be updated first so we can refile.  Only
       ;; within the synced projects: a parent or epic in another project
       ;; would make ejira create a project file for it and move this issue
-      ;; there, out of the file that holds it (observed: an issue under an
-      ;; epic of another project left the RNDSEC project file for a new
-      ;; SPM file).
+      ;; there, out of the file that holds it (observed with an issue under
+      ;; an epic of another project).
       (when (and parent (ejira--synced-key-p parent)
                  (not (ejira--find-heading parent)))
         (ejira--update-task parent))

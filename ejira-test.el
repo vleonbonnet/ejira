@@ -94,14 +94,14 @@ For tests that call a plan's :send directly instead of going through
 (ert-deftest ejira-confirm--group-by-project/groups-correctly ()
   "Plans are grouped by :project, sorted alphabetically."
   (let* ((plans (list (list :op 'update :project "TEST" :title "X")
-                      (list :op 'create :project "CVE"    :title "Y")
+                      (list :op 'create :project "DOCS"   :title "Y")
                       (list :op 'update :project "TEST" :title "Z")))
          (groups (ejira-confirm--group-by-project-issue plans)))
     (should (= 2 (length groups)))
-    (should (equal "CVE"    (caar groups)))        ; sorted first
+    (should (equal "DOCS"   (caar groups)))        ; sorted first
     (should (equal "TEST" (caadr groups)))
     (should (= 1 (length (cdr (assoc "TEST" groups)))))
-    (should (= 1 (length (cdr (assoc "CVE"    groups)))))))
+    (should (= 1 (length (cdr (assoc "DOCS"   groups)))))))
 
 (ert-deftest ejira-confirm--items/issue-update-is-the-node ()
   "An issue's update plan becomes the node; its other plans are children."
@@ -959,7 +959,7 @@ Body for Jira.
 Regression: creation always sent the project default, so a `[#2]'
 heading became the default priority in Jira."
   (let ((ejira-priority-policies ejira-test--priority-policies)
-        (ejira-epic-field 'customfield_10857)
+        (ejira-epic-field 'customfield_10002)
         (ejira--assign-new-issues nil)
         (created nil))
     (ejira-test--with-org-buf
@@ -1041,7 +1041,7 @@ plan) collapsed into the rewritten region, and that issue's key was
 written onto the previous heading -- observed live: every child's key
 overwrote its parent's."
   (let ((ejira-priority-policies ejira-test--priority-policies)
-        (ejira-epic-field 'customfield_10857)
+        (ejira-epic-field 'customfield_10002)
         (ejira--assign-new-issues nil)
         (counter 20))
     (ejira-test--with-org-buf
@@ -1125,7 +1125,7 @@ See [[id:0A1B2C3D-0000-0000-0000-000000000000][the task]] and [[id:0A1B2C3D-0000
 (ert-deftest ejira-push--rule-e/new-task-under-epic ()
   "TODO heading without TYPE directly under ejira-epic → create-issue op with
 :parent-epic set and :issue-type from `ejira-epic-child-type-name'."
-  (let* ((ejira-epic-field 'customfield_10857)
+  (let* ((ejira-epic-field 'customfield_10002)
          (ops (ejira-test--scan
                "* PROJ-1 My Epic
 :PROPERTIES:
@@ -1147,7 +1147,7 @@ See [[id:0A1B2C3D-0000-0000-0000-000000000000][the task]] and [[id:0A1B2C3D-0000
 (ert-deftest ejira-push--rule-e/new-epic-under-initiative ()
   "TODO heading without TYPE under ejira-issue with Issuetype=Initiative
 → create-issue op with :parent-initiative set and :issue-type \"Epic\"."
-  (let* ((ejira-parent-link-field 'customfield_14051)
+  (let* ((ejira-parent-link-field 'customfield_10008)
          (ops (ejira-test--scan
                "* PROJ-1 My Initiative
 :PROPERTIES:
@@ -2053,8 +2053,8 @@ heading level to h1 and the original levels are lost on push."
 
 (ert-deftest ejira-parse-body/preserves-line-structure ()
   "LF and CRLF input both keep paragraphs, headings and links."
-  (let* ((jira "h2. Outcome\nSelected engineers.\n\nOwner: Val.\n\nh2. Done\n* First\n\n[Plan|https://example.com/plan]\n")
-         (expected "**** Outcome\n\nSelected engineers.\n\nOwner: Val.\n\n**** Done\n\n- First\n\n[[https://example.com/plan][Plan]]"))
+  (let* ((jira "h2. Outcome\nSelected engineers.\n\nOwner: Ana.\n\nh2. Done\n* First\n\n[Plan|https://example.com/plan]\n")
+         (expected "**** Outcome\n\nSelected engineers.\n\nOwner: Ana.\n\n**** Done\n\n- First\n\n[[https://example.com/plan][Plan]]"))
     (dolist (input (list jira (replace-regexp-in-string "\n" "\r\n" jira)))
       (should (equal expected (ejira--parse-body input 2))))))
 
@@ -3036,7 +3036,7 @@ review buffer.  Regression: the cycle pushed updates unattended."
    (let* ((file (file-truename (expand-file-name "TEST.org" ejira-org-directory)))
           (buf (find-file-noselect file t))
           (item (ejira-test--epic-item "The epic"))
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira-todo-states-alist '(("Open" . 1)))
           (ejira--auto-sync-queue nil)
           (ejira--auto-sync-review-queue nil)
@@ -3140,7 +3140,7 @@ whenever their file was saved."
                (status . ((name . "Open")))
                (issuetype . ((name . "Task")))
                (project . ((key . "TEST")))
-               (customfield_10857 . "TEST-1")
+               (customfield_10002 . "TEST-1")
                (created . "2026-09-20T10:00:00.000+0000")
                (updated . "2026-09-21T10:00:00.000+0000")))))
 
@@ -3149,14 +3149,14 @@ whenever their file was saved."
 Regression: the cycle fetched only the keys the file already held, so
 an issue created in Jira under a synced epic never reached the file.
 Open means not in a terminal status.  Regression: the query asked for
-an empty resolution, which RNDSEC's Cancelled never sets, so archived
+an empty resolution, which some workflows never set, so archived
 cancelled issues were pulled on every cycle."
   (when (get-buffer "*ejira sync log*")
     (with-current-buffer "*ejira sync log*" (erase-buffer)))
   (ejira-test--with-project-dir ejira-test--discover-content
                                 (let* ((file (expand-file-name "TEST.org" ejira-org-directory))
                                        (buf (find-file-noselect file t))
-                                       (ejira-epic-field 'customfield_10857)
+                                       (ejira-epic-field 'customfield_10002)
                                        (ejira-auto-sync-discover 'unresolved)
                                        (ejira-assigned-tagname nil)
                                        (jql nil))
@@ -3166,7 +3166,7 @@ cancelled issues were pulled on every cycle."
                                      (lambda (q)
                                        (setq jql q)
                                        (list (ejira-test--child-item "TEST-2" "Line with {{code}}.\n* (x) todo")))))
-                                  (should (string-match-p "cf\\[10857\\] in (TEST-1)" jql))
+                                  (should (string-match-p "cf\\[10002\\] in (TEST-1)" jql))
                                   (should (string-match-p "statusCategory != Done" jql))
                                   (with-current-buffer buf
                                     (goto-char (point-min))
@@ -3187,7 +3187,7 @@ cancelled issues were pulled on every cycle."
   (ejira-test--with-project-dir ejira-test--discover-content
                                 (let* ((file (expand-file-name "TEST.org" ejira-org-directory))
                                        (buf (find-file-noselect file t))
-                                       (ejira-epic-field 'customfield_10857)
+                                       (ejira-epic-field 'customfield_10002)
                                        (ejira-auto-sync-discover 'all)
                                        (ejira-assigned-tagname nil)
                                        (ejira-parser-patterns
@@ -3232,7 +3232,7 @@ character for character."
            "*** TODO Not in Jira yet\n")
    (let* ((file (expand-file-name "TEST.org" ejira-org-directory))
           (buf (find-file-noselect file t))
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira-push-on-save nil)
           (item (lambda (key summary desc)
                   `((key . ,key)
@@ -3319,7 +3319,7 @@ An external change runs the same cycle without opening anything."
    (let* ((file (file-truename (expand-file-name "TEST.org" ejira-org-directory)))
           (buf (find-file-noselect file t))
           (ejira-auto-sync-files (list file))
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira--auto-sync-round nil)
           (ejira--auto-sync-queue nil)
           (ejira--auto-sync-review-queue nil)
@@ -3443,7 +3443,7 @@ visiting the file and `shown' holding the plans the review offered."
      (ejira-test--with-project-dir ,content
        (let* ((file (file-truename (expand-file-name "TEST.org" ejira-org-directory)))
               (buf (find-file-noselect file t))
-              (ejira-epic-field 'customfield_10857)
+              (ejira-epic-field 'customfield_10002)
               (ejira-auto-sync-discover 'unresolved)
               (ejira-assigned-tagname nil)
               (ejira-todo-states-alist '(("Open" . 1)))
@@ -3546,7 +3546,7 @@ auto-sync discovery too, here for an issue with no parent or epic."
       (concat ejira-test--project-content
               (ejira-test--journal "Top task" "2026-09-20T10:00:00+0000" "Top body." nil "**"))
     (let ((buf (find-file-noselect (expand-file-name "TEST.org" ejira-org-directory) t))
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira-assigned-tagname nil)
           (ejira-todo-states-alist '(("Open" . 1)))
           (item `((key . "TEST-5")
@@ -3592,7 +3592,7 @@ the log that explains them instead of doing nothing visible."
               (ejira-test--journal "Never created" "2026-09-20T10:00:00+0000" "Body."))
     (let ((ejira-auto-sync-files nil)
           (ejira-auto-sync-tracked t)
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira--auto-sync-round nil)
           (ejira--auto-sync-report-pending nil)
           (ejira--auto-sync-queue nil)
@@ -4609,7 +4609,7 @@ saved over the changed file nor reverted."
 applied: the buffer is reloaded and the cycle queued again, review kept."
   (ejira-test--with-project-dir ejira-test--discover-content
     (let ((buf (find-file-noselect file t))
-          (ejira-epic-field 'customfield_10857)
+          (ejira-epic-field 'customfield_10002)
           (ejira-auto-sync-discover 'unresolved)
           (ejira--auto-sync-queue nil)
           (ejira--auto-sync-review-queue nil)
@@ -4814,7 +4814,7 @@ and each file's review replaced the previous one."
         (funcall content "TEST-2" item-b "Task in B")
       (let ((ejira-auto-sync-files nil)
             (ejira-auto-sync-discover nil)
-            (ejira-epic-field 'customfield_10857)
+            (ejira-epic-field 'customfield_10002)
             (shown nil)
             (shows 0))
         (ejira-test--with-async-jira
@@ -5262,7 +5262,7 @@ reconciliation of the file holding it."
            (content (concat "* TODO Created in Jira\n:PROPERTIES:\n:ID:       TEST-2\n"
                             ":TYPE:     ejira-issue\n:END:\n\nLocal notes.\n"))
            (ejira-extra-scan-files (list extra))
-           (ejira-epic-field 'customfield_10857)
+           (ejira-epic-field 'customfield_10002)
            (ejira-auto-sync-discover 'unresolved)
            (ejira-assigned-tagname nil)
            (ejira--auto-sync-held (make-hash-table :test 'equal))
