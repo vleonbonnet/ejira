@@ -7,12 +7,14 @@
 ;;; Code:
 
 (require 'ert)
+(require 'browse-url)
 (require 'cl-lib)
 (require 'org)
 (require 'ejira-core)
 (require 'ejira-push)
 (require 'ejira-confirm)
 (require 'ejira)
+(require 'ejira-links)
 
 ;;; ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1491,6 +1493,127 @@ loaded."
                           (ejira-load-on-visit-mode -1)
                           (list (funcall loaded issue)
                                 (memq 'ejira-visit--load (bound-and-true-p org-mode-hook))))))))
+
+;;; ── Links to issues ─────────────────────────────────────────────────────────
+
+(defmacro ejira-test--with-links (&rest body)
+  "Run BODY with `ejira-links-mode' on, in a buffer visiting an issue file.
+The variable `opened' holds the addresses given to the browser, each
+with the arguments after it, latest first."
+  (declare (indent 0))
+  `(ejira-test--with-project-dir ejira-test--project-content
+     (let* ((jiralib2-url "https://jira.example.com")
+            (org-id-locations-file (expand-file-name "ids" dir))
+            (org-id-files nil) (org-id-extra-files nil) (org-agenda-files nil)
+            (org-link-parameters (copy-tree org-link-parameters))
+            (opened nil)
+            (browse-url-handlers nil)
+            (browse-url-browser-function (lambda (url &rest args) (push (cons url args) opened))))
+       (puthash "TEST-1" file org-id-locations)
+       (ejira-links-mode)
+       (unwind-protect
+           (with-temp-buffer (org-mode) ,@body)
+         (ejira-links-mode -1)))))
+
+(defun ejira-test--follow (link &optional arg)
+  "Follow LINK with the prefix argument ARG, and return the title it leads to.
+Return nil when it leads to no heading of an issue file."
+  (save-window-excursion
+    (switch-to-buffer (get-buffer-create " *ejira-test-from*"))
+    (org-link-open-from-string link arg)
+    (and buffer-file-name (org-get-heading t t))))
+
+(ert-deftest ejira-links/go-to-the-heading ()
+  "Each kind of link to an issue that a file holds goes to its heading."
+  (ejira-test--with-links
+    (dolist (link '("[[jira:TEST-1]]" "[[jira:TEST-1][one]]" "[[id:TEST-1]]"
+                    "https://jira.example.com/browse/TEST-1"))
+      (should (equal "An issue" (ejira-test--follow link))))
+    (should-not opened)
+    ;; The slash that jiralib2's own default ends with changes nothing.
+    (let ((jiralib2-url "https://jira.example.com/"))
+      (should (equal "An issue" (ejira-test--follow "https://jira.example.com/browse/TEST-1"))))
+    (let ((jiralib2-url "http://localhost:8080"))
+      (should (equal "An issue" (ejira-test--follow "http://localhost:8080/browse/TEST-1"))))))
+
+(ert-deftest ejira-links/open-the-page-without-a-heading ()
+  "Each kind of link to an issue that no file holds opens its page."
+  (ejira-test--with-links
+    (dolist (link '("[[jira:TEST-9]]" "[[id:TEST-9][nine]]"
+                    "https://jira.example.com/browse/TEST-9"))
+      (setq opened nil)
+      (should-not (ejira-test--follow link))
+      (should (equal '("https://jira.example.com/browse/TEST-9") (mapcar #'car opened))))
+    ;; Any other ID fails as before, also one that differs from a key in case.
+    (should-error (ejira-test--follow "[[id:note-12]]"))
+    (should-error (ejira-test--follow "[[id:0b07e748-8d34]]"))))
+
+(ert-deftest ejira-links/leave-other-web-links-alone ()
+  "A web link that is no page of an issue opens as before, prefix included.
+Regression: every https link lost its prefix argument."
+  (ejira-test--with-links
+    (dolist (url '("https://example.com/a" "https://other.example.com/browse/TEST-1"
+                   "http://jira.example.com/browse/TEST-1"
+                   "https://jira.example.com/browse/TEST-1?page=all"))
+      (setq opened nil)
+      (should-not (ejira-test--follow url '(4)))
+      (should (equal `((,url (4))) opened)))))
+
+(ert-deftest ejira-links/heading-opens-its-page ()
+  "`org-open-at-point' on the heading of an issue opens the page of the issue.
+Regression: it did so on a link in the title too, which nothing could
+then follow."
+  (ejira-test--with-links
+    (dolist (case '(("* An issue\n:PROPERTIES:\n:ID: TEST-1\n:TYPE: ejira-issue\n:END:\n" "issue" t)
+                    ("* A project\n:PROPERTIES:\n:ID: TEST\n:TYPE: ejira-project\n:END:\n" "proj" nil)
+                    ("* A comment\n:PROPERTIES:\n:ID: TEST-1\n:TYPE: ejira-comment\n:END:\n" "comm" nil)
+                    ("* A note\n:PROPERTIES:\n:ID: TEST-1\n:END:\n" "note" nil)
+                    ("* An issue\n:PROPERTIES:\n:ID: TEST-1\n:TYPE: ejira-issue\n:END:\ntext" "text" nil)))
+      (erase-buffer)
+      (insert (car case))
+      (goto-char (point-min))
+      (search-forward (nth 1 case))
+      (setq opened nil)
+      (should (eq (nth 2 case) (run-hook-with-args-until-success 'org-open-at-point-functions)))
+      (should (equal (and (nth 2 case) '("https://jira.example.com/browse/TEST-1"))
+                     (mapcar #'car opened))))
+    (erase-buffer)
+    (insert "* See [[https://example.com/doc][the doc]]\n:PROPERTIES:\n:ID: TEST-1\n:TYPE: ejira-issue\n:END:\n")
+    (goto-char (point-min))
+    (search-forward "the d")
+    (org-open-at-point)
+    (should (equal '("https://example.com/doc") (mapcar #'car opened)))))
+
+(ert-deftest ejira-links/export ()
+  "A `jira:' link exports as a link to the page, and stays one in Org text.
+Regression: HTML showed the brackets of an Org link."
+  (require 'ox-html)
+  (require 'ox-org)
+  (ejira-test--with-links
+    (cl-flet ((export (org backend) (string-trim (org-export-string-as org backend t))))
+      (let ((url "https://jira.example.com/browse/TEST-9"))
+        (should (string-search (format "<a href=\"%s\">nine</a>" url) (export "[[jira:TEST-9][nine]]" 'html)))
+        (should (string-search (format "<a href=\"%s\">TEST-9</a>" url) (export "[[jira:TEST-9]]" 'html)))
+        (should (equal "[[jira:TEST-9][nine]]" (export "[[jira:TEST-9][nine]]" 'org)))
+        (should (equal (format "[nine|%s]" url) (export "[[jira:TEST-9][nine]]" 'jira)))))))
+
+(ert-deftest ejira-links-mode/off-restores-org ()
+  "Turned off, the mode leaves Org as it was, however often it was turned on."
+  (let ((org-link-parameters (copy-tree org-link-parameters))
+        (state (lambda ()
+                 (list (mapcar (lambda (scheme) (org-link-get-parameter scheme :follow)) '("http" "https"))
+                       (org-link-get-parameter "jira" :follow)
+                       (memq #'ejira-links--open-heading org-open-at-point-functions)
+                       (advice-member-p #'ejira-links--open-missing 'org-id-open)
+                       (string-match-p org-link-types-re "jira:TEST-1")))))
+    (let ((before (funcall state)))
+      (ejira-links-mode)
+      (ejira-links-mode)
+      (should-not (equal before (funcall state)))
+      (ejira-links-mode -1)
+      (should (equal before (funcall state)))
+      (ejira-links-mode -1)
+      (should (equal before (funcall state))))))
 
 ;;; ── New project files ───────────────────────────────────────────────────────
 
