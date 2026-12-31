@@ -27,16 +27,18 @@
 
 ;; Two-directional parser for JIRA markup. For translating org-mode string to
 ;; JIRA-format, ox-jira is used through the derived `ejira-jira' backend, which
-;; only overrides what must round-trip (timestamps). Translation in the other
-;; direction is regexp-based: protected regions (block macros, verbatim) are
-;; replaced with unique tokens first and restored afterwards, so later rules
-;; cannot rewrite literal content.
+;; only overrides what must round-trip (timestamps here, the rest in
+;; ejira-export.el). Translation in the other direction is regexp-based:
+;; protected regions (block macros, verbatim) are replaced with unique tokens
+;; first and restored afterwards, so later rules cannot rewrite literal
+;; content.
 
 ;;; Code:
 
 (require 'org)
 (require 'org-src)
 (require 'ox-jira)
+(require 'ejira-export)
 (require 'cl-lib)
 (require 'language-detection)
 (require 's)
@@ -218,7 +220,8 @@ equal to its JIRA copy exactly when the two agree after this."
         (buffer-string)))))
 
 (org-export-define-derived-backend 'ejira-jira 'jira
-  :translate-alist '((timestamp . ejira-parser--export-timestamp)))
+  :translate-alist '((headline . ejira-export-headline)
+                     (timestamp . ejira-parser--export-timestamp)))
 
 (defvar ejira-parser-failure-function #'ejira-parser--report-failure
   "Function called with the original JIRA markup when conversion fails.

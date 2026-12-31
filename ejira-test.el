@@ -1687,6 +1687,20 @@ whose range half rendered as a dead link."
                   (ejira-parser-org-to-jira
                    "Proposed checkpoint [2026-10-08 Thu] following observation [2026-09-24 Thu]--[2026-10-08 Thu].")))))
 
+(ert-deftest ejira-export/titles-use-the-ejira-backend ()
+  "A timestamp in a subheading's title exports as it does in the text.
+Regression: ox-jira exports titles with its own backend, so that one
+became `_\\[2026-10-08 Thu]_', which no import reads back."
+  (should (equal "h1. Due 08/Oct/2026\ntext"
+                 (string-trim (ejira-parser-org-to-jira "* Due [2026-10-08 Thu]\ntext"))))
+  ;; What ox-jira makes of a headline stays: level, TODO state and tags.
+  (should (equal "h2. {color:red}{{TODO}}{color} Due 08/Oct/2026 {color:blue}{{:a:b:}}{color}"
+                 (string-trim (ejira-parser-org-to-jira
+                               "*** TODO Due [2026-10-08 Thu] :a:b:" 1))))
+  (let ((org "** Due [2026-10-08 Thu]\n\ntext"))
+    (should (equal org (string-trim (ejira-parser-jira-to-org
+                                     (ejira-parser-org-to-jira org 1) 1))))))
+
 (ert-deftest ejira-parser/jira-dates-import-as-timestamps ()
   "JIRA-format dates import as inactive Org timestamps; nothing else does."
   (dolist (case '(("08/Oct/2026" . "[2026-10-08 Thu]")
