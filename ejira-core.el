@@ -40,6 +40,7 @@
 (require 'jiralib2)
 
 (require 'ejira-parser)
+(require 'ejira-visit)
 
 ;; Defined in ejira-push.el, which requires this file.
 (declare-function ejira--adopt-creation-journal "ejira-push" (task))
@@ -2174,13 +2175,6 @@ save-time push review."
                                          (append (ejira--project-files)
                                                  ejira-extra-scan-files))
                                        ejira-auto-sync-files))))))
-
-(defun ejira--buffer-has-issue-heading-p ()
-  "Return non-nil when the current buffer holds an ejira issue heading."
-  (org-with-wide-buffer
-   (goto-char (point-min))
-   (re-search-forward
-    "^[ \t]*:TYPE:[ \t]+ejira-\\(?:issue\\|epic\\|subtask\\|story\\)[ \t]*$" nil t)))
 
 (defun ejira--project-files ()
   "Return the existing org files backing `ejira-projects'."

@@ -1429,6 +1429,69 @@ This is the exact condition that used to duplicate project trees."
                                     (should (equal "TEST-404" called))
                                     (should (null ejira--deferred-keys))))))
 
+;;; ── Loading ejira when a file is visited ────────────────────────────────────
+
+(defun ejira-test--in-new-emacs (&rest forms)
+  "Return the value of FORMS in a new Emacs that loaded only ejira-visit.el.
+There `ejira' is an empty library.  FORMS can use the variables `issue'
+and `plain', which name an Org file with an issue and one without, and
+the function `loaded', which visits a file and tells whether ejira is
+loaded."
+  (let* ((dir (file-name-as-directory (make-temp-file "ejira-visit-" t)))
+         (coding-system-for-write 'utf-8-unix)
+         (issue (expand-file-name "issue.org" dir))
+         (plain (expand-file-name "plain.org" dir))
+         (script (expand-file-name "script.el" dir)))
+    (unwind-protect
+        (progn
+          (write-region ejira-test--project-content nil issue nil 'silent)
+          (write-region "* A note\n" nil plain nil 'silent)
+          (write-region "(provide 'ejira)\n" nil (expand-file-name "ejira.el" dir) nil 'silent)
+          (write-region
+           (format ";; -*- lexical-binding: t -*-\n%S"
+                   `(let ((issue ,issue) (plain ,plain)
+                          (loaded (lambda (file) (find-file-noselect file) (featurep 'ejira))))
+                      (ignore issue plain loaded)
+                      (princ (format "RESULT%S" (progn ,@forms)))))
+           nil script nil 'silent)
+          (with-temp-buffer
+            (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                          "--batch" "-Q" (concat "--init-directory=" dir) "-L" dir
+                          "-l" (expand-file-name "ejira-visit.el" ejira-test--source-dir)
+                          "-l" script)
+            (goto-char (point-min))
+            (unless (search-forward "RESULT" nil t)
+              (error "The new Emacs said: %s" (buffer-string)))
+            (read (current-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest ejira-load-on-visit-mode/loads-with-the-first-issue ()
+  "Only a file that holds an issue loads ejira, and only with the mode on."
+  (should (equal '(nil nil nil t t)
+                 (ejira-test--in-new-emacs
+                  '(list (progn (ejira-load-on-visit-mode) (featurep 'ejira))
+                         (funcall loaded plain)
+                         ;; Not a file: the text of an issue in some other buffer.
+                         (with-temp-buffer (insert-file-contents issue) (org-mode) (featurep 'ejira))
+                         (funcall loaded issue)
+                         (and (memq 'ejira-visit--load org-mode-hook) t))))))
+
+(ert-deftest ejira-load-on-visit-mode/counts-the-files-already-visited ()
+  "A file visited before the mode loads ejira when the mode turns on."
+  (should (equal '(nil t)
+                 (ejira-test--in-new-emacs
+                  '(list (funcall loaded issue)
+                         (progn (ejira-load-on-visit-mode) (featurep 'ejira)))))))
+
+(ert-deftest ejira-load-on-visit-mode/off-loads-nothing ()
+  "Turned off, the mode leaves no hook, however often it was turned on."
+  (should (equal '(nil nil)
+                 (ejira-test--in-new-emacs
+                  '(progn (ejira-load-on-visit-mode) (ejira-load-on-visit-mode)
+                          (ejira-load-on-visit-mode -1)
+                          (list (funcall loaded issue)
+                                (memq 'ejira-visit--load (bound-and-true-p org-mode-hook))))))))
+
 ;;; ── New project files ───────────────────────────────────────────────────────
 
 (defun ejira-test--pull-new-project (function)
