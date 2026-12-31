@@ -186,6 +186,19 @@ look, or `ejira--update-task' would create a duplicate heading."
   :group 'ejira
   :type '(repeat file))
 
+(defun ejira-add-agenda-file (file)
+  "Add FILE to `org-agenda-files'."
+  (add-to-list 'org-agenda-files file))
+
+(defcustom ejira-new-project-file-function #'ejira-add-agenda-file
+  "Function called with the name of each project file ejira creates.
+ejira searches the agenda files for its headings, and the agenda shows
+their issues, so a new file must be one of them.  Set another function
+when something else manages `org-agenda-files', or `ignore' when that
+variable names `ejira-org-directory' itself."
+  :group 'ejira
+  :type 'function)
+
 (defvar ejira-assigned-tagname "ejira_assigned"
   "Tagname used for issues that are assigned to me.
 Set to nil to disable assigned-tag management entirely.")
@@ -627,7 +640,7 @@ has not changed so duplicate or renamed Jira names remain safe."
         ;; We need to write empty file so that `org-id' will start tracking it.
         (unless exists-p
           (write-region "" nil project-file-name)
-          (add-to-list 'org-agenda-files project-file-name))
+          (funcall ejira-new-project-file-function project-file-name))
         (let ((project-buffer (or (find-buffer-visiting project-file-name)
                                   (find-file-noselect project-file-name))))
 

@@ -1429,6 +1429,38 @@ This is the exact condition that used to duplicate project trees."
                                     (should (equal "TEST-404" called))
                                     (should (null ejira--deferred-keys))))))
 
+;;; ── New project files ───────────────────────────────────────────────────────
+
+(defun ejira-test--pull-new-project (function)
+  "Pull a project without a file, with FUNCTION to announce the file, or the default.
+Return (FILE . AGENDA-FILES)."
+  (ejira-test--with-project-dir ejira-test--project-content
+    (let ((org-agenda-files (list dir))
+          (org-id-locations-file (expand-file-name "ids" dir))
+          (ejira-new-project-file-function
+           (or function (eval (car (get 'ejira-new-project-file-function 'standard-value)) t))))
+      (cl-letf (((symbol-function 'jiralib2-get-project)
+                 (lambda (key) `((key . ,key) (name . "A new project")))))
+        (dotimes (_ 2)
+          (ejira--update-project "NEW"))
+        (with-current-buffer (find-buffer-visiting (expand-file-name "NEW.org" dir))
+          (should (string-search "* A new project" (buffer-string))))
+        (cons (ejira--project-file-name "NEW") (remove dir org-agenda-files))))))
+
+(ert-deftest ejira-update-project/new-file-joins-the-agenda ()
+  "By default a project file ejira creates is added to `org-agenda-files'."
+  (let ((result (ejira-test--pull-new-project nil)))
+    (should (equal (list (car result)) (cdr result)))))
+
+(ert-deftest ejira-update-project/new-file-goes-to-the-option ()
+  "`ejira-new-project-file-function' gets a new project file, once.
+Then ejira leaves `org-agenda-files' alone: something else manages it."
+  (let* ((seen nil)
+         (result (ejira-test--pull-new-project
+                  (lambda (file) (push (cons file (file-exists-p file)) seen)))))
+    (should (equal (list (cons (car result) t)) seen))
+    (should-not (cdr result))))
+
 ;;; ── JIRA -> Org conversion (regressions) ─────────────────────────────────────
 
 (defun ejira-test--parse (jira)
