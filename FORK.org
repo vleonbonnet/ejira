@@ -1,0 +1,73 @@
+#+TITLE: What this fork adds to ejira
+#+OPTIONS: ^:nil
+
+This is a fork of [[https://github.com/nyyManni/ejira][ejira]].  Its =README.org= describes the synchronization as it works here: the push review, the automatic reconciliation, the projection of a task and the handling of files that another program changes.  This file describes the other additions, with their options and reasons.
+
+A behavior that not every user wants has an option or a mode, and is off by default, as upstream.  Fixes are always on.
+
+* Text that comes back as it was sent
+
+A task's body goes to JIRA as markup, and each pull turns the markup back into Org text.  ejira compares the two Org texts.  Text that changes on the way therefore looks like an edit made in JIRA, at every pull, and a pull writes the damage into the file.
+
+ejira exports with a backend of its own, ~ejira-jira~, derived from the one of [[https://github.com/stig/ox-jira.el][ox-jira]].  =ejira-export.el= and the timestamps of =ejira-parser.el= replace what ox-jira writes in a form that JIRA shows wrong, or that the import cannot read.  The exports of ox-jira itself do not change.
+
+** Titles
+
+ox-jira exports the title of a subheading with its own backend, whatever the backend of the export.  A derived backend alone would thus leave the titles without any of the fixes below.  ~ejira-export-headline~ exports the title first, and gives ox-jira the result.
+
+** Inline code
+
+JIRA ends a ={{...}}= span at the first two closing braces.  A brace at the end of the code cut the span short, and a lone opening brace aborted it.  The export escapes both braces.  JIRA shows them plain, and the import reads the escapes before any of its rules can take them for markup, so a text such as ==/api/jobs/{id}== survives.
+
+A code that ends with a brace still cannot sit inside the closing braces.  JIRA shows that brace in the default face, which is the best its markup can express inline.
+
+Markup that JIRA already holds without the escapes still imports as JIRA itself reads it.  It then differs from the local text, and the next push of that text replaces it by the escaped form.
+
+** Links
+
+ox-jira keeps the scheme of web and mail links only.  A =file:= link, an =id:= link or a link of a type that a package adds was sent as a bare path, and came back dead.  The export now keeps the scheme of every link, and the import restores the link word for word.
+
+An =id:= link to an issue, with a description, is sent as the address of the issue's page, which readers of JIRA can follow.  With ~ejira-parser-browse-links-as-id~ the import turns that address back into the =id:= link.  Set it to ~known~ to convert only the issues that a file holds, so that no pull writes an =id:= link that leads nowhere.
+
+* Loading ejira with the first file that holds an issue
+
+ejira syncs a file when it is saved, with a hook that comes with ejira.  When only its commands load ejira, a file saved before the first command syncs nothing.  Loading ejira at startup costs time in sessions that never visit an issue.  ~ejira-load-on-visit-mode~ loads ejira as soon as an Org file that holds an issue is visited.  The files visited before the mode was turned on count too, such as those that a restored session opened.  =ejira-visit.el= requires nothing beyond Emacs, so the mode can be turned on at startup.
+
+Set the options of ejira before a file can load it, since it starts to work with the values it finds:
+
+#+begin_src elisp
+  (use-package ejira
+    :custom
+    (ejira-projects '("PROJ"))
+    :init
+    (ejira-load-on-visit-mode)
+    (with-eval-after-load 'org
+      (ejira-links-mode)))
+#+end_src
+
+* Links to issues
+
+~ejira-links-mode~ follows links to issues inside Emacs when a file holds the issue, and opens the issue's page otherwise:
+
+- a =jira:KEY= link;
+- a web link to the page of an issue on the server of ~jiralib2-url~;
+- an =id:KEY= link, which fails without the mode when no file holds the issue.
+
+On the heading of an issue, ~org-open-at-point~ opens the issue's page.  A link or a date in the title still opens as anywhere else.  In an export, a =jira:KEY= link points to the issue's page, except in Org text, which keeps the link.
+
+=ejira-links.el= needs Org and not the rest of ejira.  It loads jiralib2, which can ask for credentials when it is configured, only for a link that looks like one to an issue.
+
+* New project files
+
+ejira creates the file of a project at its first pull, and adds it to ~org-agenda-files~, where the agenda and its own searches look.  ~ejira-new-project-file-function~ takes a function that does this another way.  It suits a configuration where a package manages that variable, or where the variable names the directory of ejira already.
+
+* Tests
+
+The tests are in =ejira-test.el=, and contact no server.  The directories of the dependencies go on the load path:
+
+#+begin_src sh
+  emacs --batch -Q --init-directory="$(mktemp -d)" -L . -L DEPENDENCY... \
+        -l ejira-test.el -f ert-run-tests-batch-and-exit
+#+end_src
+
+The new directory keeps the ID index of the user's Org files out of reach of the tests.  =ejira-e2e-test.el= writes to a real server, and runs only when its environment variables name one.
